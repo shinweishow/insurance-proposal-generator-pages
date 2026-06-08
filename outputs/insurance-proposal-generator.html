@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>保險方案書產生器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: #eeece8;
+        color: #171717;
+        font-family: "PingFang TC", "Hiragino Sans CNS", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+      }
+      input, textarea { font: inherit; }
+      .doc {
+        width: 210mm;
+        min-height: auto;
+        background: #fff;
+        box-shadow: 0 24px 70px rgba(35, 31, 27, 0.16);
+      }
+      .doc-page {
+        width: 210mm;
+        background: #fff;
+        box-shadow: 0 24px 70px rgba(35, 31, 27, 0.16);
+      }
+      .serif {
+        font-family: "Songti TC", "Noto Serif TC", "PMingLiU", "MingLiU", serif;
+      }
+      .proposal-table {
+        width: 100%;
+        border-collapse: collapse;
+        border-spacing: 0;
+        table-layout: fixed;
+      }
+      .proposal-table th,
+      .proposal-table td {
+        vertical-align: middle;
+        line-height: 1.55;
+      }
+      .no-break {
+        white-space: nowrap;
+        word-break: keep-all;
+        overflow-wrap: normal;
+      }
+      .fit-text {
+        display: block;
+        max-width: 100%;
+        white-space: nowrap;
+        word-break: keep-all;
+        overflow: hidden;
+        text-overflow: clip;
+      }
+      .coverage-text {
+        display: block;
+        white-space: normal;
+        word-break: keep-all;
+        overflow-wrap: normal;
+        line-height: 1.45;
+      }
+      .quality-type {
+        font-family: "PingFang TC", "Hiragino Sans CNS", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+        letter-spacing: 0;
+      }
+      .print-safe {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      @page { size: A4 portrait; margin: 0; }
+      @media print {
+        body { background: #fff; }
+        .no-print { display: none !important; }
+        .print-target { display: block !important; }
+        .doc { box-shadow: none; margin: 0; }
+        .doc-page { box-shadow: none; margin: 0; break-after: page; }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="root"></main>
+
+    <script>
+      const h = React.createElement;
+      const { useEffect, useMemo, useState } = React;
+      const STORAGE_KEY = "insurance-proposal-redesign-v1";
+
+      const starterData = {
+        ownerName: "王小明",
+        plateNumber: "ABC-1234",
+        period: "2026/06/01 - 2027/06/01",
+        items: [
+          { name: "強制險", coverage: "20萬/200萬\n(傷害/身故)", premium: 658 },
+          { name: "第三人責任險 - 體傷", coverage: "200萬/400萬\n(每一人/每一事故)", premium: 828 },
+          { name: "第三人責任險 - 財損", coverage: "30萬", premium: 650 },
+          { name: "第三人責任險 - 慰問金", coverage: "5萬", premium: 111 },
+          { name: "超額責任險（每一事故）", coverage: "1000萬", premium: 636 },
+          { name: "駕駛人傷害險", coverage: "5萬/100萬", premium: 722 },
+          { name: "乘客體傷責任險", coverage: "50萬", premium: 177 },
+        ],
+        plans: [
+          { title: "基本型", content: "強制險、第三人責任險" },
+          { title: "安心型", content: "強制險\n第三人責任險\n超額責任險" },
+          { title: "全面型", content: "強制險、第三人責任險、超額責任險\n駕駛人傷害險、乘客體傷責任險、車體損失險" },
+        ],
+      };
+
+      const itemLibrary = [
+        ...starterData.items,
+        { name: "車體損失險", coverage: "依車輛條件評估", premium: 0 },
+      ];
+      const planRules = [
+        ["強制險", "第三人責任險"],
+        ["強制險", "第三人責任險", "超額責任險"],
+        ["強制險", "第三人責任險", "超額責任險", "駕駛人傷害險", "乘客體傷責任險", "車體損失險"],
+      ];
+
+      function readData() {
+        try {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          return saved ? JSON.parse(saved) : starterData;
+        } catch {
+          return starterData;
+        }
+      }
+
+      function money(value) {
+        return Number(value || 0).toLocaleString("zh-TW");
+      }
+
+      function multiline(text) {
+        return String(text || "").split("\n").map((line, index) =>
+          h(React.Fragment, { key: index }, index ? h("br") : null, line)
+        );
+      }
+
+      function oneLine(text) {
+        return String(text || "").replace(/\s*\n\s*/g, " ");
+      }
+
+      function escapeSvg(text) {
+        return String(text ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function svgText(text, x, y, options = {}) {
+        const {
+          size = 22,
+          weight = 700,
+          fill = "#0f172a",
+          anchor = "start",
+          family = `"PingFang TC", "Hiragino Sans CNS", "Noto Sans TC", "Microsoft JhengHei", sans-serif`,
+        } = options;
+        return `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family='${family}' font-size="${size}" font-weight="${weight}" fill="${fill}">${escapeSvg(text)}</text>`;
+      }
+
+      function normalize(text) {
+        return String(text || "").replace(/\s/g, "");
+      }
+
+      function itemsForPlan(plan, index) {
+        const planText = normalize(`${plan?.title || ""}${plan?.content || ""}`);
+        const keywords = Array.from(new Set([
+          ...(planRules[index] || []),
+          ...itemLibrary.filter((item) => planText.includes(normalize(item.name))).map((item) => item.name),
+        ]));
+        return itemLibrary
+          .filter((item) => keywords.some((keyword) => normalize(item.name).includes(normalize(keyword))))
+          .map((item) => ({ ...item }));
+      }
+
+      function Field({ label, value, onChange }) {
+        return h("label", { className: "block" }, [
+          h("span", { className: "mb-1.5 block text-xs font-bold tracking-wide text-neutral-600", key: "label" }, label),
+          h("input", {
+            key: "input",
+            className: "w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-neutral-900",
+            value,
+            onChange: (event) => onChange(event.target.value),
+          }),
+        ]);
+      }
+
+      function TextAreaField({ label, value, onChange, rows = 3 }) {
+        return h("label", { className: "block" }, [
+          h("span", { className: "mb-1.5 block text-xs font-bold tracking-wide text-neutral-600", key: "label" }, label),
+          h("textarea", {
+            key: "textarea",
+            rows,
+            className: "w-full resize-y rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm leading-relaxed outline-none focus:border-neutral-900",
+            value,
+            onChange: (event) => onChange(event.target.value),
+          }),
+        ]);
+      }
+
+      function SectionTitle({ label, sublabel, tone = "neutral" }) {
+        const toneClass = tone === "blue" ? "text-slate-800" : tone === "brown" ? "text-stone-800" : "text-slate-900";
+        return h("div", { className: "mb-4 flex items-end justify-between border-b border-neutral-300 pb-2" }, [
+          h("h3", { className: `quality-type text-xl font-black tracking-wide ${toneClass}`, key: "title" }, label),
+        ]);
+      }
+
+      function InfoLine({ data, variant }) {
+        const common = [
+          ["車主", data.ownerName || "　"],
+          ["車牌", data.plateNumber || "　"],
+          ["期間", data.period || "　"],
+        ];
+        const palette = {
+          a: "border-neutral-300 bg-neutral-50 text-neutral-800",
+          b: "border-neutral-200 bg-white text-neutral-800",
+          c: "border-slate-200 bg-slate-50 text-slate-900",
+        }[variant];
+        return h("div", { className: `grid grid-cols-[1fr_1fr_1.65fr] gap-0 border ${palette}` },
+          common.map(([label, value], index) =>
+            h("div", { className: `min-w-0 px-4 py-3 text-sm ${index ? "border-l border-inherit" : ""}`, key: label }, [
+              h("span", { className: "mr-2 font-black text-neutral-500", key: "label" }, `${label}｜`),
+              h("span", { className: "fit-text font-bold", key: "value" }, value),
+            ])
+          )
+        );
+      }
+
+      function PremiumBlock({ total, variant }) {
+        if (variant === "b") {
+          return h("div", { className: "shrink-0 rounded-[18px] bg-slate-900 px-7 py-5 text-white shadow-[0_14px_34px_rgba(15,23,42,0.20)]" }, [
+            h("p", { className: "quality-type text-xs font-black uppercase tracking-[0.22em] text-slate-300", key: "l" }, "總保費"),
+            h("p", { className: "quality-type no-break mt-1 text-[34px] font-black tracking-tight", key: "v" }, `NT$ ${money(total)}`),
+          ]);
+        }
+        if (variant === "c") {
+          return h("div", { className: "border-l-[6px] border-slate-800 bg-slate-50 px-6 py-4" }, [
+            h("p", { className: "text-sm font-black tracking-[0.18em] text-slate-600", key: "l" }, "總保費"),
+            h("p", { className: "mt-1 text-3xl font-black text-slate-950", key: "v" }, `NT$ ${money(total)}`),
+          ]);
+        }
+        return h("div", { className: "border-2 border-neutral-900 bg-white px-6 py-4 text-right" }, [
+          h("p", { className: "text-sm font-black tracking-[0.18em] text-neutral-600", key: "l" }, "總保費"),
+          h("p", { className: "mt-1 text-3xl font-black text-neutral-950", key: "v" }, `NT$ ${money(total)}`),
+        ]);
+      }
+
+      function CoverageTable({ items, total, variant }) {
+        const styles = {
+          a: {
+            head: "bg-neutral-900 text-white",
+            row: "border-b border-neutral-200",
+            item: "bg-neutral-100 font-black",
+          },
+          b: {
+            head: "bg-slate-900 text-white border-b border-slate-900",
+            row: "border-b border-slate-100",
+            item: "font-black text-slate-950",
+          },
+          c: {
+            head: "bg-slate-800 text-white",
+            row: "border-b border-slate-100",
+            item: "bg-slate-50 font-black text-slate-950",
+          },
+        }[variant];
+        return h("table", { className: "proposal-table quality-type text-[13px]" }, [
+          h("colgroup", { key: "cols" }, [
+            h("col", { style: { width: "38%" }, key: "c1" }),
+            h("col", { style: { width: "45%" }, key: "c2" }),
+            h("col", { style: { width: "17%" }, key: "c3" }),
+          ]),
+          h("thead", { key: "head" },
+            h("tr", null, [
+              h("th", { className: `h-[48px] px-4 text-center ${styles.head}`, key: "n" }, "保險項目"),
+              h("th", { className: `h-[48px] px-4 text-center ${styles.head}`, key: "c" }, "保障額度"),
+              h("th", { className: `h-[48px] px-4 text-center ${styles.head}`, key: "p" }, "保費"),
+            ])
+          ),
+          h("tbody", { key: "body" }, [
+            ...items.map((item, index) =>
+              h("tr", { className: styles.row, key: index }, [
+                h("td", { className: `min-h-[62px] px-3 py-3 text-center ${styles.item}`, key: "n" },
+                  h("span", { className: "coverage-text text-[13px]" }, oneLine(item.name))
+                ),
+                h("td", { className: "min-h-[62px] px-3 py-3 text-center font-semibold text-slate-800", key: "c" },
+                  h("span", { className: "coverage-text text-[13px]" }, oneLine(item.coverage))
+                ),
+                h("td", { className: "min-h-[62px] px-3 py-3 text-center font-bold text-slate-900", key: "p" },
+                  h("span", { className: "no-break" }, Number(item.premium || 0) ? money(item.premium) : "-")
+                ),
+              ])
+            ),
+            h("tr", { className: variant === "b" ? "bg-slate-900 text-white" : "bg-neutral-900 text-white", key: "total" }, [
+              h("td", { className: "h-[56px] px-4 text-center font-black", key: "n" }, "合計"),
+              h("td", { className: "h-[56px] px-4", key: "c" }, ""),
+              h("td", { className: "h-[56px] px-4 text-center text-lg font-black", key: "p" }, money(total)),
+            ]),
+          ]),
+        ]);
+      }
+
+      function PlanCompare({ plans, onPlanApply, variant }) {
+        const boxClass = {
+          a: "border border-neutral-300 bg-white",
+          b: "rounded-[18px] border border-slate-200 bg-white shadow-sm",
+          c: "border border-slate-200 bg-white",
+        }[variant];
+        return h("div", { className: "grid grid-cols-3 gap-4" },
+          plans.map((plan, index) =>
+            h("button", {
+              key: index,
+              type: "button",
+              onClick: () => onPlanApply(index),
+              className: `${boxClass} min-h-[190px] px-5 py-5 text-left transition hover:-translate-y-0.5 hover:border-slate-900`,
+            }, [
+              h("p", { className: "quality-type text-xs font-black tracking-[0.18em] text-slate-500", key: "no" }, `方案 0${index + 1}`),
+              h("h4", { className: "quality-type no-break mt-2 text-2xl font-black text-slate-950", key: "title" }, plan.title),
+              h("p", { className: "mt-4 text-[14px] font-semibold leading-7 text-slate-700", key: "content" }, multiline(plan.content)),
+            ])
+          )
+        );
+      }
+
+      function VersionB({ data, total, onPlanApply }) {
+        return h("div", { className: "space-y-8" }, [
+        h("article", { className: "doc-page print-safe mx-auto bg-[#fbfbfd] px-[17mm] py-[17mm]", "data-export-main": "true", key: "main" }, [
+          h("header", { className: "grid grid-cols-[1fr_auto] items-start gap-8", key: "header" }, [
+            h("div", { key: "copy" }, [
+              h("p", { className: "quality-type text-xs font-black tracking-[0.24em] text-slate-400", key: "k" }, "INSURANCE PROPOSAL"),
+              h("h2", { className: "quality-type no-break mt-3 text-[38px] font-black tracking-[-0.02em] text-slate-950", key: "t" }, "汽機車保險建議書"),
+            ]),
+            h(PremiumBlock, { total, variant: "b", key: "p" }),
+          ]),
+          h("section", { className: "mt-8", key: "info" }, [
+            h(InfoLine, { data, variant: "b", key: "line" }),
+          ]),
+          h("section", { className: "mt-8 rounded-[22px] border border-slate-100 bg-white p-6 shadow-sm", key: "coverage" }, [
+            h(SectionTitle, { label: "保障內容", key: "title" }),
+            h(CoverageTable, { items: data.items, total, variant: "b", key: "table" }),
+          ]),
+        ]),
+        h("article", { className: "doc-page print-safe mx-auto bg-[#fbfbfd] px-[17mm] py-[17mm]", key: "plans" }, [
+          h("header", { className: "border-b border-slate-200 pb-4", key: "header" }, [
+            h("p", { className: "quality-type text-xs font-black tracking-[0.24em] text-slate-400", key: "k" }, "PLAN COMPARISON"),
+            h("h2", { className: "quality-type mt-3 text-[34px] font-black tracking-[-0.02em] text-slate-950", key: "t" }, "方案比較"),
+          ]),
+          h("section", { className: "mt-8", key: "plans" }, [
+            h(PlanCompare, { plans: data.plans, onPlanApply, variant: "b", key: "compare" }),
+          ]),
+        ]),
+        ]);
+      }
+
+      function InputPanel({ data, setData, total, onPlanApply, onImageExport }) {
+        const update = (patch) => setData((current) => ({ ...current, ...patch }));
+        const updateItem = (index, patch) => setData((current) => ({
+          ...current,
+          items: current.items.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item),
+        }));
+        const addItem = () => setData((current) => ({
+          ...current,
+          items: [...current.items, { name: "新增項目", coverage: "", premium: 0 }],
+        }));
+        const removeItem = (index) => setData((current) => ({
+          ...current,
+          items: current.items.filter((_, itemIndex) => itemIndex !== index),
+        }));
+        const updatePlan = (index, patch) => setData((current) => ({
+          ...current,
+          plans: current.plans.map((plan, planIndex) => planIndex === index ? { ...plan, ...patch } : plan),
+        }));
+
+        return h("aside", { className: "no-print h-screen overflow-y-auto border-r border-neutral-300 bg-white" }, [
+          h("div", { className: "sticky top-0 z-10 border-b border-neutral-200 bg-white px-6 py-5", key: "head" }, [
+            h("p", { className: "text-xs font-black tracking-[0.22em] text-neutral-400", key: "k" }, "INSURANCE PROPOSAL"),
+            h("h1", { className: "mt-2 text-2xl font-black", key: "t" }, "方案書產生器"),
+            h("p", { className: "mt-3 text-sm font-bold text-neutral-600", key: "p" }, `目前總保費：NT$ ${money(total)}`),
+            h("button", {
+              className: "mt-4 w-full rounded-lg bg-slate-900 px-4 py-3 text-sm font-black text-white transition hover:bg-slate-700",
+              onClick: onImageExport,
+              key: "export",
+            }, "匯出建議書圖片"),
+          ]),
+          h("section", { className: "space-y-7 px-6 py-6", key: "body" }, [
+            h("div", { className: "space-y-4", key: "basic" }, [
+              h("h2", { className: "border-b border-neutral-200 pb-2 font-black", key: "t" }, "基本資料"),
+              h(Field, { label: "車主姓名", value: data.ownerName, onChange: (ownerName) => update({ ownerName }), key: "owner" }),
+              h(Field, { label: "車牌", value: data.plateNumber, onChange: (plateNumber) => update({ plateNumber }), key: "plate" }),
+              h(Field, { label: "保險期間", value: data.period, onChange: (period) => update({ period }), key: "period" }),
+            ]),
+            h("div", { className: "space-y-4", key: "items" }, [
+              h("div", { className: "flex items-center justify-between border-b border-neutral-200 pb-2", key: "head" }, [
+                h("h2", { className: "font-black", key: "t" }, "保險項目"),
+                h("button", { className: "rounded-md border border-neutral-900 px-3 py-1.5 text-xs font-black hover:bg-neutral-900 hover:text-white", onClick: addItem, key: "add" }, "新增"),
+              ]),
+              h("div", { className: "space-y-3", key: "list" },
+                data.items.map((item, index) =>
+                  h("div", { className: "rounded-lg border border-neutral-200 bg-neutral-50 p-3", key: index }, [
+                    h("div", { className: "mb-3 flex items-center justify-between", key: "top" }, [
+                      h("span", { className: "text-sm font-black text-neutral-700", key: "label" }, `項目 ${index + 1}`),
+                      h("button", { className: "text-xs font-black text-neutral-500 underline", onClick: () => removeItem(index), key: "remove" }, "刪除"),
+                    ]),
+                    h("div", { className: "grid gap-3", key: "fields" }, [
+                      h(Field, { label: "項目名稱", value: item.name, onChange: (name) => updateItem(index, { name }), key: "name" }),
+                      h(TextAreaField, { label: "保障額度", value: item.coverage, rows: 2, onChange: (coverage) => updateItem(index, { coverage }), key: "coverage" }),
+                      h(Field, { label: "保費", value: item.premium, onChange: (premium) => updateItem(index, { premium: Number(String(premium).replace(/[^\d]/g, "")) }), key: "premium" }),
+                    ]),
+                  ])
+                )
+              ),
+            ]),
+            h("div", { className: "space-y-4", key: "plans" }, [
+              h("h2", { className: "border-b border-neutral-200 pb-2 font-black", key: "t" }, "方案比較"),
+              h("div", { className: "space-y-4", key: "list" },
+                data.plans.map((plan, index) =>
+                  h("div", { className: "rounded-lg border border-neutral-200 bg-neutral-50 p-3", key: index }, [
+                    h("div", { className: "grid grid-cols-[1fr_auto] gap-3", key: "top" }, [
+                      h(Field, { label: "方案名稱", value: plan.title, onChange: (title) => updatePlan(index, { title }), key: "title" }),
+                      h("button", { className: "mt-6 h-10 rounded-md bg-neutral-900 px-4 text-xs font-black text-white", onClick: () => onPlanApply(index), key: "apply" }, "套用"),
+                    ]),
+                    h(TextAreaField, { label: "方案內容", value: plan.content, rows: index === 2 ? 4 : 3, onChange: (content) => updatePlan(index, { content }), key: "content" }),
+                  ])
+                )
+              ),
+            ]),
+          ]),
+        ]);
+      }
+
+      function App() {
+        const [data, setData] = useState(readData);
+        const total = useMemo(() => data.items.reduce((sum, item) => sum + Number(item.premium || 0), 0), [data.items]);
+        const applyPlan = (index) => {
+          setData((current) => ({ ...current, items: itemsForPlan(current.plans[index], index) }));
+        };
+        const inlineStyles = (source, clone) => {
+          if (source.nodeType !== 1 || clone.nodeType !== 1) return;
+          const computed = window.getComputedStyle(source);
+          for (const property of computed) {
+            clone.style.setProperty(
+              property,
+              computed.getPropertyValue(property),
+              computed.getPropertyPriority(property)
+            );
+          }
+          Array.from(source.children).forEach((child, index) => {
+            inlineStyles(child, clone.children[index]);
+          });
+        };
+        const downloadSvg = (svg, name) => {
+          const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+          const link = document.createElement("a");
+          link.download = `${name}-汽機車保險建議書.svg`;
+          link.href = url;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        };
+        const exportImage = async () => {
+          const target = document.querySelector("[data-export-main='true']");
+          if (!target) return;
+          if (document.fonts?.ready) await document.fonts.ready;
+
+          const bounds = target.getBoundingClientRect();
+          const width = Math.ceil(bounds.width);
+          const height = Math.ceil(bounds.height);
+          const clone = target.cloneNode(true);
+          inlineStyles(target, clone);
+          clone.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+          clone.style.width = `${width}px`;
+          clone.style.height = `${height}px`;
+          clone.style.margin = "0";
+          clone.style.boxShadow = "none";
+
+          const serialized = new XMLSerializer().serializeToString(clone);
+          const svg = `
+            <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+              <foreignObject width="100%" height="100%">${serialized}</foreignObject>
+            </svg>
+          `;
+          const name = (data.plateNumber || data.ownerName || "insurance-proposal")
+            .replace(/[\\/:*?"<>|]/g, "-")
+            .trim();
+          const image = new Image();
+          image.onload = () => {
+            try {
+              const canvas = document.createElement("canvas");
+              canvas.width = image.naturalWidth * 2;
+              canvas.height = image.naturalHeight * 2;
+              const context = canvas.getContext("2d");
+              context.fillStyle = "#fbfbfd";
+              context.fillRect(0, 0, canvas.width, canvas.height);
+              context.scale(2, 2);
+              context.drawImage(image, 0, 0);
+              const link = document.createElement("a");
+              link.download = `${name}-汽機車保險建議書.png`;
+              link.href = canvas.toDataURL("image/png");
+              link.click();
+            } catch {
+              downloadSvg(svg, name);
+            }
+          };
+          image.onerror = () => downloadSvg(svg, name);
+          image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+        };
+
+        useEffect(() => {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        }, [data]);
+
+        return h("div", { className: "grid min-h-screen grid-cols-[420px_1fr]" }, [
+          h(InputPanel, { data, setData, total, onPlanApply: applyPlan, onImageExport: exportImage, key: "input" }),
+          h("section", { className: "h-screen overflow-auto px-8 py-8", key: "preview" }, [
+            h(VersionB, { data, total, onPlanApply: applyPlan, key: "b" }),
+          ]),
+        ]);
+      }
+
+      ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+    </script>
+  </body>
+</html>
